@@ -37,6 +37,18 @@ def assemble(project, design, editor, cad, feed, prep, job):
     dims.update(dict(zip(("YOriginX", "YOriginY"), job["origin"])))
     dims.update(dict(YGround=g, YBottom=bot, YTop=top, YPort=port,
                      YGroundClearance=job["ground_clearance"]))
+    axes = job["axes"]
+    if len(axes) != 2 or any(len(x) != 2 for x in axes):
+        raise ValueError("Provide two signed, orthonormal XY axes")
+    frames = [feed.frame(("YOriginX","YOriginY"), axes[i], axes[1-i]) for i in range(2)]
+    links = job.get("variable_links", {})
+    if job.get("copper_seed") is not None:
+        if "FeedPinU" in links and "FeedPinU" not in dims:
+            raise ValueError("Supply the evaluated nominal FeedPinU when linking an existing variable")
+        from copper_seed import resolve
+        dims, evidence = resolve(editor, job, dims, inventory)
+        if job.get("seed_evidence") is not None:
+            job["seed_evidence"].update(evidence)
     via_u = dims["RedBridgeLen"]/2 - dims["RedViaInset"]
     red_end = via_u - dims["RedViaInset"]
     pad_near = dims["FeedPinU"] - dims["PadSide"]/2
@@ -49,15 +61,10 @@ def assemble(project, design, editor, cad, feed, prep, job):
     variables = set(dims).union(k for k, v in feed.DIMENSIONS)
     if variables.intersection(design.GetVariables()):
         raise ValueError("Resolve existing feed variable names before building")
-    axes = job["axes"]
-    if any(len(x) != 2 for x in axes) or len(axes) != 2:
-        raise ValueError("Provide two signed, orthonormal XY axes")
-    frames = [feed.frame(("YOriginX","YOriginY"), axes[i], axes[1-i]) for i in range(2)]
     for key, levels in ((board, (bot, top)), (ground, (g,))):
         observed = sorted(set(round(v[2], 7) for v in objects[key]["vertices"]))
         if observed != [round(z, 7) for z in levels]:
             raise ValueError("Resolved levels disagree with model vertices: "+key)
-    links = job.get("variable_links", {})
     if set(links).difference(("YOriginX", "YOriginY", "YGround", "YBottom", "YTop", "YPort", "FeedPinU")):
         raise ValueError("Unexpected geometry expression linked to existing variables")
     cad.set_variables(design, [(k,links.get(k,cad.mm(v))) for k,v in sorted(dims.items())], True)
